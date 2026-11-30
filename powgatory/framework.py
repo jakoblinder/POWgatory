@@ -8,11 +8,13 @@ that leverage b2luigi for workflow orchestration.
 
 import os
 import shutil
+import socket
 import luigi
 import b2luigi
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable, List, Tuple
+from typing import Iterable, Iterator, List, Tuple
 
 from luigi.task import TASK_ID_INVALID_CHAR_REGEX
 
@@ -358,6 +360,35 @@ class POWHEGBaseTask(Task):
                 raise RuntimeError(f"Failed to pull container: {result.stderr}")
 
         return sif_path
+
+    @contextmanager
+    def job_local_container(self, image: Path | None, name: str) -> Iterator[Path | None]:
+        """
+        The container image for one run: with job_settings.container_job_dir, a copy of image in
+        that directory on the worker node, <container_job_dir>/<name>.sif, deleted after the run,
+        so that no two runs read the same image file; else image itself. name is the seed's
+        job_code, so the seeds of an MPI job, which share one job directory, get copies of their
+        own. Stages with batch_system local run on the node powgatory runs on and use image. If the
+        copy fails (e.g. the disk is full), image is used.
+        """
+        job_dir = self.config['job_settings']['container_job_dir']
+        if image and job_dir and self.batch_system != "local":
+            local_image = Path(os.path.expandvars(job_dir)) / f"{name}.sif"
+            try:
+                local_image.parent.mkdir(parents=True, exist_ok=True)
+                self.publish_message(f"Copying the container image {image} to {local_image}")
+                shutil.copyfile(image, local_image)
+            except OSError as error:
+                self.publish_message(f"WARNING: Running the container image from {image}, since it could not be copied to the node {socket.gethostname()}: {error}")
+                local_image.unlink(missing_ok=True)
+                yield image
+            else:
+                try:
+                    yield local_image
+                finally:
+                    local_image.unlink(missing_ok=True)
+        else:
+            yield image
 
     def format_branch_id(self, seed: int | tuple) -> str:
         """

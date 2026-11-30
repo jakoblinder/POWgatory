@@ -28,6 +28,12 @@ job_settings:
   # For a local container_image: true copies it to <run_dir>/powheg.sif, false uses it in place
   # (e.g. one image shared by many runs). A registry URL is always pulled into the run_dir.
   copy_container_image: true
+  # Directory on the worker node into which every Slurm job copies the container image for each
+  # of its seeds, as <job_code>.sif, and runs it from that copy, so that no two POWHEG runs read
+  # the same image file. The copy is deleted after the run. Environment variables are expanded on
+  # the node: the MPP cluster's Slurm prolog creates /tmp/$SLURM_JOB_ID for every job, and its
+  # epilog deletes it. Stages with batch_system local and "" run the image where it is.
+  container_job_dir: "/tmp/$SLURM_JOB_ID"
   # Script run once per run before any stage, e.g. to copy files into the run_dir.
   # With several config files, it is run once per config file.
   # It is run in the run_dir, where powheg.input then points at the input of stage 1,
