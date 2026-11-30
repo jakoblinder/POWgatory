@@ -632,7 +632,9 @@ class POWHEGStage(POWHEGBaseTask):
         """Execute POWHEG for this branch and wait until its output files are written."""
         self._quarantine_stale_outputs()
 
-        container = self.setup_container()
+        # setup_container gives the image on the shared filesystem, which apptainer would read in
+        # many small pieces for the whole run; the copy on this node's disk spares GPFS that load.
+        container = self.node_local_container(self.setup_container())
 
         job_code = self.job_code(stage=self.stage, grid=self.grid_iteration, seed=self.branch_id)
 
@@ -1229,7 +1231,8 @@ class POWHEGAnalysis(POWHEGStage):
         """Run the stage's program on this seed's event file and wait until its output files are written."""
         self._quarantine_stale_outputs()
 
-        container = self.setup_container()
+        # As in POWHEGStage.run: run the image from a copy on this node, not from the shared filesystem.
+        container = self.node_local_container(self.setup_container())
 
         job_code   = self.job_code(stage=self.stage, grid=self.grid_iteration, seed=self.branch_id)
         stage_dir  = Path(self.config["job_settings"]["run_dir"]) / self.stage

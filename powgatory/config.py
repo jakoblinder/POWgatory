@@ -145,6 +145,23 @@ def slurm_max_mpi_size(partition: str) -> int:
     return partition_info["max_job_nodes"] * slurm_tasks_per_node(partition_info)
 
 
+def local_container_image(config) -> bool:
+    """Whether container_image is a local .sif file, not a registry URL (oras://...) or "" (no container)."""
+    container_image = config["job_settings"]["container_image"]
+    return bool(container_image) and "://" not in container_image
+
+
+def container_image_in_place(config) -> bool:
+    """
+    Whether the run uses its local container_image where it is (copy_container_image: false),
+    instead of <run_dir>/powheg.sif. That is a copy of a local image (copy_container_image: true)
+    or a registry image (oras://...) pulled there, whatever copy_container_image says; without a
+    container_image, no image is used at all. Many runs can share one image used in place, so
+    setup_container does not copy it.
+    """
+    return local_container_image(config) and not config["job_settings"]["copy_container_image"]
+
+
 def analysis_names(config) -> List[str]:
     """The names of the analyses (analyses:), each also the name of its directory in run_dir."""
     return list(config["analyses"])

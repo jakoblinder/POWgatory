@@ -32,7 +32,8 @@ import b2luigi
 import luigi.configuration
 from b2luigi.batch.processes.slurm import SlurmProcess
 
-from .config import POWHEGConfig, SLURM_EXPORT, slurm_partitions, stage_configs
+from .config import POWHEGConfig, SLURM_EXPORT, local_container_image, slurm_partitions, stage_configs
+from .framework import container_hash_file, file_sha256
 from . import __version__
 
 # This block makes sure that jobs are scheduled with a 2 second wait.
@@ -209,7 +210,45 @@ def save_template(source: Path):
 # --clean moves the previous run into <run_dir>/run_backups/<timestamp>/. The container image is an
 # input, not a result, and copying or pulling it again takes long; earlier backups stay where they are.
 RUN_BACKUP_DIR = "run_backups"
-KEPT_ON_CLEAN  = {"powheg.sif", RUN_BACKUP_DIR}
+KEPT_ON_CLEAN  = {"powheg.sif", container_hash_file(".").name, RUN_BACKUP_DIR}
+
+
+def image_to_hash(config) -> Path | None:
+    """
+    The image file that powgatory hashes at its start for the run's <run_dir>/container.sha256, or
+    None if this run needs no hash from here. The cases, in the order of the code:
+    - container_node_dir is "": None. The jobs run the image where it is and need no hash.
+    - container_image is a local file: that file. With copy_container_image: true the jobs run a
+      copy of it in the run_dir, which is byte-identical and so has the same hash. It is hashed at
+      every start, so that a replaced image gets its new hash.
+    - container_image is a registry URL, the image is already in <run_dir>/powheg.sif, but there
+      is no hash file: Return the image. This happens when the image was pulled before
+      container_node_dir was set.
+    - Otherwise None: no container, or a registry image that is either not pulled yet
+      (setup_container hashes it right after pulling) or already has its hash file.
+    """
+    job_settings  = config["job_settings"]
+    run_dir_image = Path(job_settings["run_dir"]) / "powheg.sif"
+    if not job_settings["container_node_dir"]:
+        return None
+    elif local_container_image(config):
+        return Path(job_settings["container_image"]).resolve()
+    elif job_settings["container_image"] and run_dir_image.exists() and not container_hash_file(job_settings["run_dir"]).exists():
+        return run_dir_image
+    else:
+        return None
+
+
+def write_container_hashes(configs):
+    """
+    Write the SHA-256 of each run's container image (image_to_hash) into its run_dir, for the jobs,
+    which name their copy on the node by it (POWHEGBaseTask.node_local_container) without reading
+    the image. Hashing a 1 GB image takes about 5 s, so an image shared by many configs is hashed once.
+    """
+    images       = {config["job_settings"]["run_dir"]: image for config in configs if (image := image_to_hash(config))}
+    image_hashes = {image: file_sha256(image) for image in set(images.values())}
+    for run_dir, image in images.items():
+        container_hash_file(run_dir).write_text(image_hashes[image] + "\n")
 
 
 def clean_run_directory(config, dry_run: bool = False):
@@ -401,6 +440,8 @@ def run_workflow():
     # Batch jobs run this entry point too (with --batch-runner) and must not take the lock.
     if not args.dry_run and "--batch-runner" not in b2luigi_args:
         run_dir_locks = lock_run_directories(config["job_settings"]["run_dir"] for config in configs)
+        # After the lock, so that a second POWgatory on the same runs stops before rewriting them.
+        write_container_hashes(configs)
 
     primary_config   = configs[0]
     multiple_configs = len(configs) > 1
