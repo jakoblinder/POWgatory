@@ -56,12 +56,7 @@ A branch counts as done when its output files exist and are non-empty, not by ex
    read it instead of guessing option names. The usual ones:
    - `powheg_executable`, `powheg_input_template`
    - `job_settings.run_dir` (all outputs go there), `job_settings.container_image`
-     (registry URL, local `.sif`, or `""`). Many runs can share one local image with
-     `copy_container_image: false` instead of a copy per run_dir.
-   - `job_settings.container_node_dir` (default `"/tmp"`): Slurm jobs copy the image once per node
-     to `/tmp/<user>/<sha256>.sif` and run it from that copy, which spares the shared file system;
-     `""` runs the image from the shared file system. POWgatory hashes each local image once at its start (about
-     5 s per GB) into `<run_dir>/container.sha256`.
+     (registry URL, local `.sif`, or `""`)
    - `stages.<stage>.enabled`, `stages.stage1.grid_iterations`
    - `analyses.<name>.enabled` and `.executable` (see Analyses below)
    - `resources`: `batch_system` (`slurm` or `local`), `submission_type` (`array`, `single` or
@@ -148,7 +143,7 @@ user mentions fullgrid files or grid combination:
   `<run_dir>/logs/<job_code>/stdout` and `stderr`: the batch job's output.
 - `<run_dir>/incomplete_run_backups/`: files of earlier failed or interrupted attempts.
 - `<run_dir>/run_backups/<timestamp>/`: earlier runs, moved aside by `powgatory -c run.yaml --clean`.
-  `--clean` moves everything in `run_dir` but `powheg.sif` and `container.sha256` there (and a `log_dir` outside it), so the
+  `--clean` moves everything in `run_dir` but `powheg.sif` there (and a `log_dir` outside it), so the
   next run starts from stage 1; `--clean --dry-run` lists what would be moved. Like starting a run,
   only clean with the user's agreement. A POWgatory stopped with Ctrl-C has cancelled its jobs; after
   any other end (`kill`, a dropped SSH session) check `squeue` and `scancel` that run's jobs first.
@@ -174,15 +169,6 @@ user mentions fullgrid files or grid combination:
 - `No such file or directory: 'apptainer'` in `<run_dir>/logs/<job_code>/stderr`: jobs get the
   `PATH` of the shell POWgatory was started from (`--export=PATH`). Load apptainer there (e.g.
   `module load apptainer`) and start POWgatory again.
-- `WARNING: Running the container image from ..., since it could not be copied to the node ...`
-  in a job's output: the job runs the image from the shared file system. The reason follows the
-  node name, e.g. a full `/tmp` on that node, or a missing `<run_dir>/container.sha256`, which
-  starting POWgatory again writes.
-- `The copy of the container image ... has the SHA-256 ..., but .../container.sha256 has ...`:
-  the image was replaced after POWgatory started. Don't replace an image during a campaign;
-  start POWgatory again, which hashes it anew. With `copy_container_image: true`,
-  `<run_dir>/powheg.sif` may be an older copy of the source: ask, then delete it, and it is
-  copied again.
 - `Another POWgatory is already running in ...`: see Rules.
 
 The full documentation is the README at https://github.com/jakoblinder/POWgatory.

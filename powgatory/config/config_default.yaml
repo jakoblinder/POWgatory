@@ -28,15 +28,6 @@ job_settings:
   # For a local container_image: true copies it to <run_dir>/powheg.sif, false uses it in place
   # (e.g. one image shared by many runs). A registry URL is always pulled into the run_dir.
   copy_container_image: true
-  # Directory on each worker node into which the Slurm jobs copy the container image, once per node
-  # and image, as <sha256>.sif, and run it from there instead of from the shared filesystem.
-  # - It is created if missing. A directory of another user, like /tmp, gets a subdirectory named
-  #   after you: "/tmp" puts the copies into /tmp/<user>. Environment variables are expanded on the node.
-  # - POWgatory never deletes a copy, but every job touches the one it uses, so that a node's
-  #   cleanup of old files in /tmp (on the MPP cluster: untouched for 5 days) only removes copies
-  #   no job uses any more.
-  # - "" runs the image from the shared filesystem, as do stages with batch_system local.
-  container_node_dir: "/tmp"
   # Script run once per run before any stage, e.g. to copy files into the run_dir.
   # With several config files, it is run once per config file.
   # It is run in the run_dir, where powheg.input then points at the input of stage 1,

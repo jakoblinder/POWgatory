@@ -7,11 +7,7 @@ that leverage b2luigi for workflow orchestration.
 """
 
 import os
-import fcntl
-import getpass
-import hashlib
 import shutil
-import socket
 import luigi
 import b2luigi
 import subprocess
@@ -20,28 +16,7 @@ from typing import Iterable, List, Tuple
 
 from luigi.task import TASK_ID_INVALID_CHAR_REGEX
 
-from .config import POWHEGConfig, container_image_in_place, stage_config
-
-
-def container_hash_file(run_dir) -> Path:
-    """The file with the SHA-256 of the run's container image, by which the jobs name its copy on their node."""
-    return Path(run_dir) / "container.sha256"
-
-
-def own_directory(directory: Path) -> Path:
-    """
-    directory if it is missing or belongs to this user, else (e.g. /tmp, shared by all users) its
-    subdirectory named after the user.
-    """
-    if directory.exists() and directory.stat().st_uid != os.getuid():
-        return directory / getpass.getuser()
-    else:
-        return directory
-
-
-def file_sha256(path) -> str:
-    with open(path, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
+from .config import POWHEGConfig, stage_config
 
 
 def get_stage_number(stage: str) -> int:
@@ -347,7 +322,7 @@ class POWHEGBaseTask(Task):
             return None
 
         # Many runs can share one local image, instead of a copy per run directory.
-        if container_image_in_place(self.config):
+        if "://" not in container_image and not self.config['job_settings']['copy_container_image']:
             local_path = Path(container_image).resolve()
             if not local_path.exists():
                 raise FileNotFoundError(f"Local container image not found: {local_path}")
@@ -381,76 +356,8 @@ class POWHEGBaseTask(Task):
             )
             if result.returncode != 0:
                 raise RuntimeError(f"Failed to pull container: {result.stderr}")
-            # The jobs name their copy on the node by it (node_local_container). A local image,
-            # copied or not, is hashed when powgatory starts (cli.write_container_hashes).
-            elif self.config['job_settings']['container_node_dir']:
-                container_hash_file(self.config['job_settings']['run_dir']).write_text(file_sha256(sif_path) + "\n")
 
         return sif_path
-
-    def node_local_container(self, image: Path | None) -> Path | None:
-        """
-        The container image to run: with job_settings.container_node_dir a copy of image on this
-        node, <container_node_dir>/<sha256>.sif (<container_node_dir>/<user>/<sha256>.sif if the
-        directory belongs to someone else, e.g. /tmp), so that apptainer reads it from the node's
-        disk instead of the shared filesystem, else image itself. The jobs on a node share one copy per
-        image and never delete it, since other jobs may still run from it. If the copy cannot be
-        made (e.g. the disk is full), image is used. Stages with batch_system local run on the node
-        powgatory runs on, typically a login node, and use image, too.
-        """
-        node_dir = self.config['job_settings']['container_node_dir']
-        if image and node_dir and self.batch_system != "local":
-            try:
-                image_hash  = container_hash_file(self.config['job_settings']['run_dir']).read_text().strip()
-                local_image = own_directory(Path(os.path.expandvars(node_dir))) / f"{image_hash}.sif"
-                self._copy_once_per_node(image, local_image, image_hash)
-            except OSError as error:
-                self.publish_message(f"WARNING: Running the container image from {image}, since it could not be copied to the node {socket.gethostname()}: {error}")
-                return image
-            else:
-                return local_image
-        else:
-            return image
-
-    def _copy_once_per_node(self, image: Path, local_image: Path, image_hash: str):
-        """
-        Copy image to local_image, unless a job on this node did so before. The lock makes the
-        other jobs on the node wait for the copy, instead of each copying the image at the same time.
-        """
-        copy_dir = local_image.parent
-        copy_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # /tmp is shared by all users of the node: never run an image someone else put there.
-        if copy_dir.stat().st_uid != os.getuid():
-            raise PermissionError(f"{copy_dir} belongs to another user")
-
-        with open(local_image.with_suffix(".lock"), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if local_image.exists():
-                self.publish_message(f"Using the container image already copied to this node: {local_image}")
-                # systemd-tmpfiles deletes files in /tmp untouched for some days (5 on the MPP
-                # cluster), so a copy in use is kept and an unused one goes.
-                os.utime(local_image)
-            else:
-                self._copy_verified(image, local_image, image_hash)
-
-    def _copy_verified(self, image: Path, local_image: Path, image_hash: str):
-        """
-        Copy image to local_image through a partial file, which gets local_image's name only once
-        its SHA-256 is image_hash, so that no job runs a half-written or a wrong copy.
-        """
-        partial_copy = local_image.with_suffix(".partial")
-        self.publish_message(f"Copying the container image {image} to {local_image}")
-        shutil.copyfile(image, partial_copy)
-        copy_hash = file_sha256(partial_copy)
-        if copy_hash == image_hash:
-            os.replace(partial_copy, local_image)
-        else:
-            partial_copy.unlink()
-            raise RuntimeError(
-                f"The copy of the container image {image} on the node {socket.gethostname()} has the SHA-256 {copy_hash}, but "
-                f"{container_hash_file(self.config['job_settings']['run_dir'])} has {image_hash}: "
-                f"the image was replaced after it was hashed."
-            )
 
     def format_branch_id(self, seed: int | tuple) -> str:
         """
