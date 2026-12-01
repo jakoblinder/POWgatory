@@ -172,7 +172,8 @@ At startup, POWgatory checks every Slurm stage against `sinfo` and `scontrol sho
 
 - a registry URL (`oras://…`) is pulled once into `<run_dir>/powheg.sif` before any stage runs;
 - a local `.sif` is copied there, or used in place with `copy_container_image: false` (e.g. one image for many runs);
-- an existing `<run_dir>/powheg.sif` is reused; `""` runs without a container.
+- an existing `<run_dir>/powheg.sif` is reused; `""` runs without a container;
+- every Slurm job copies the image for each of its seeds into `container_job_dir` on the worker node (default `/tmp/$SLURM_JOB_ID`, which the MPP cluster's Slurm prolog creates and its epilog deletes) and runs it from there, so that no two runs read the same image file; the copy is deleted after the run, and `""` runs the image where it is.
 
 Apptainer mounts only the home directory, under `$HOME`. POWgatory also binds, each at its own path, the directory it was started from, `run_dir`, its own package (`run_program.sh`, the default seeds template), the program's directory, the seeds template's directory and the analyses' `link_files` directories. Paths from the config are made absolute without resolving symlinks, so a path written as `/u/<user>/...` stays visible through the home mount even where `/u` is a symlink (Viper: to `/viper/u1`). Other files the programs read, e.g. PDF sets outside these directories, have to be under `$HOME`.
 

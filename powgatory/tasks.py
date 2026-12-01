@@ -641,11 +641,14 @@ class POWHEGStage(POWHEGBaseTask):
         else:
             self.publish_message(f"Running {self.stage}, branch {self.branch_id}")
 
-        self._run_program(job_code        = job_code,
-                          seed            = self.branch_id,
-                          program         = self.config['powheg_executable'],
-                          apptainer_image = container,
-                          working_dir     = self.config['job_settings']['run_dir'])
+        # Each seed runs its own copy of the image on the worker node: many runs reading the same
+        # image file on the shared filesystem at the same time make the node's GPFS client hang.
+        with self.job_local_container(container, job_code) as image:
+            self._run_program(job_code        = job_code,
+                              seed            = self.branch_id,
+                              program         = self.config['powheg_executable'],
+                              apptainer_image = image,
+                              working_dir     = self.config['job_settings']['run_dir'])
 
         self._wait_for_stage_output()
 
@@ -1237,12 +1240,14 @@ class POWHEGAnalysis(POWHEGStage):
 
         self.publish_message(f"Running {self.stage}, branch {self.branch_id}")
 
-        self._run_program(job_code        = job_code,
-                          seed            = self.branch_id,
-                          program         = self.stage_config["executable"],
-                          apptainer_image = container,
-                          working_dir     = stage_dir,
-                          event_file      = event_file.name)
+        # As in POWHEGStage.run: each seed runs its own copy of the image on the worker node.
+        with self.job_local_container(container, job_code) as image:
+            self._run_program(job_code        = job_code,
+                              seed            = self.branch_id,
+                              program         = self.stage_config["executable"],
+                              apptainer_image = image,
+                              working_dir     = stage_dir,
+                              event_file      = event_file.name)
 
         self._wait_for_stage_output()
 
