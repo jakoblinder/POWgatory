@@ -364,15 +364,16 @@ class POWHEGBaseTask(Task):
     @contextmanager
     def job_local_container(self, image: Path | None, name: str) -> Iterator[Path | None]:
         """
-        The container image for one run: with job_settings.container_job_dir, a copy of image in
-        that directory on the worker node, <container_job_dir>/<name>.sif, deleted after the run,
-        so that no two runs read the same image file; else image itself. name is the seed's
-        job_code, so the seeds of an MPI job, which share one job directory, get copies of their
-        own. Stages with batch_system local run on the node powgatory runs on and use image. If the
-        copy fails (e.g. the disk is full), image is used.
+        The container image for one run: with a job directory, a copy of image in it on the worker
+        node, <job dir>/<name>.sif, deleted after the run, so that no two runs read the same image
+        file; else image itself. The job directory is POWGATORY_CONTAINER_JOB_DIR, which the
+        submitting process writes into the Slurm job's wrapper (POWHEGStage.env); stages with
+        batch_system local don't have it and use image. name is the seed's job_code, so the seeds of
+        an MPI job, which share one job directory, get copies of their own. If the copy fails (e.g.
+        the disk is full), image is used.
         """
-        job_dir = self.config['job_settings']['container_job_dir']
-        if image and job_dir and self.batch_system != "local":
+        job_dir = os.environ.get("POWGATORY_CONTAINER_JOB_DIR", "")
+        if image and job_dir:
             local_image = Path(os.path.expandvars(job_dir)) / f"{name}.sif"
             try:
                 local_image.parent.mkdir(parents=True, exist_ok=True)

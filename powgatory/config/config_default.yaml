@@ -31,9 +31,30 @@ job_settings:
   # Directory on the worker node into which every Slurm job copies the container image for each
   # of its seeds, as <job_code>.sif, and runs it from that copy, so that no two POWHEG runs read
   # the same image file. The copy is deleted after the run. Environment variables are expanded on
-  # the node: the MPP cluster's Slurm prolog creates /tmp/$SLURM_JOB_ID for every job, and its
-  # epilog deletes it. Stages with batch_system local and "" run the image where it is.
+  # the node. /tmp/$SLURM_JOB_ID is not made by Slurm itself: the MPP cluster's (tier2) Slurm
+  # prolog creates it for every job, and its epilog deletes it. Stages with batch_system local
+  # and "" run the image where it is.
   container_job_dir: "/tmp/$SLURM_JOB_ID"
+  # Slurm clusters (ClusterName in `scontrol show config`) on which container_job_dir is not used
+  # and the jobs run the image where it is: MPCDF's user guides for Raven and Viper ask not to put
+  # data into /tmp or $TMPDIR but to use /ptmp, where the image and the runs are anyway.
+  # TODO: check whether JOB_TMPDIR there (node-local, per job) would suit the image copy:
+  #   https://docs.mpcdf.mpg.de/doc/computing/viper-user-guide.html
+  #   https://docs.mpcdf.mpg.de/doc/computing/raven-user-guide.html
+  container_job_dir_skip_clusters: [raven, viper]
+  # Script that sets up the environment of every Slurm job, sourced in its executable wrapper.
+  # Jobs are submitted with --export=NIL, so they start with only the SLURM_* variables: any other
+  # --export makes slurmd load the login environment, where Slurm 23.11.3 deadlocks under many
+  # simultaneous job starts. The script gets the PATH, HOME and USER of the shell powgatory runs
+  # in as $1, $2 and $3. "": scripts/job_env.sh of the package, which exports exactly these; a
+  # script of your own can, e.g., also load modules.
+  job_env_script: ""
+  # Seconds the next Slurm submission waits per job (array element) of the previous one; all
+  # powgatory processes of a user on this node share the waiting. When many jobs start on a node
+  # within a minute, Slurm 23.11.3's slurmd can hang; 1 allows at most 60 job starts per minute.
+  # 0: no waiting (but still at least 2 s between two sbatch calls). With several configs, the
+  # largest value applies.
+  submit_seconds_per_job: 1
   # Script run once per run before any stage, e.g. to copy files into the run_dir.
   # With several config files, it is run once per config file.
   # It is run in the run_dir, where powheg.input then points at the input of stage 1,

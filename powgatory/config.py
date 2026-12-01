@@ -24,11 +24,13 @@ ANALYSIS_KEYS = ("enabled", "executable", "histogram", "weight_correction", "lin
 # merge_method of a stage whose histogram files are not merged.
 NO_MERGE = 0
 
-# The environment of the Slurm jobs, as for sbatch --export: only PATH (and SLURM_*) from the
-# submitting shell, so that jobs find the programs it finds, e.g. apptainer from a module, without
-# inheriting the rest of its environment. Used for the submit file (POWHEGStage.slurm_settings) and
-# for SBATCH_EXPORT (cli.py), which sbatch would prefer over the submit file.
-SLURM_EXPORT = "PATH"
+# The environment of the Slurm jobs, as for sbatch --export: NIL gives them only the SLURM_*
+# variables, and job_settings.job_env_script sets up the rest (POWHEGStage.env_script). Any other
+# value without ALL (e.g. PATH, NONE) makes slurmd load the user's login environment on the node,
+# in a forked child that deadlocks in Slurm 23.11.3 when many jobs start at once (confirmed by the
+# MPP cluster's admins, 1 Dec 2026); the jobs then stay in COMPLETING. Used for the submit file
+# (POWHEGStage.slurm_settings) and for SBATCH_EXPORT (cli.py), which sbatch would prefer over it.
+SLURM_EXPORT = "NIL"
 
 # The Slurm queries below are cached, so that a POWgatory with many configs sends each of them
 # once: the Slurm controller limits the requests per user (rl_enable in SlurmctldParameters), and
@@ -100,6 +102,18 @@ def slurm_config() -> Dict[str, str]:
     if missing:
         raise RuntimeError(f"ERROR: 'scontrol show config' (exit code {result.returncode}) did not report {', '.join(missing)}: {result.stderr.strip()}")
     return settings
+
+
+def container_job_dir(config) -> str:
+    """
+    job_settings.container_job_dir, or "" on a cluster in container_job_dir_skip_clusters. Only for
+    the process that submits the jobs: it asks Slurm for the cluster's name (ClusterName).
+    """
+    job_settings = config["job_settings"]
+    if slurm_config().get("ClusterName") in job_settings["container_job_dir_skip_clusters"]:
+        return ""
+    else:
+        return job_settings["container_job_dir"]
 
 
 def slurm_max_array_size() -> int:
@@ -713,6 +727,15 @@ class POWHEGConfig:
         for name, analysis in self['analyses'].items():
             if analysis['enabled'] and not Path(analysis['executable']).exists():
                 raise FileNotFoundError(f"ERROR: Executable of the analysis {name} not found: {analysis['executable']}")
+
+        # Every Slurm job sources the job environment script; better to stop here than in every job.
+        job_env_script = self['job_settings']['job_env_script']
+        if job_env_script and not (Path(self['cwd']) / job_env_script).exists():
+            raise FileNotFoundError(f"ERROR: job_settings.job_env_script not found: {job_env_script}")
+
+        skip_clusters = self['job_settings']['container_job_dir_skip_clusters']
+        if not (isinstance(skip_clusters, list) and all(isinstance(name, str) for name in skip_clusters)):
+            raise ValueError(f"ERROR: job_settings.container_job_dir_skip_clusters must be a list of cluster names, not {skip_clusters!r}")
 
         # Check the merge methods of the stages whose histogram files are merged
         for merged_stage in ["stage2", *analysis_names(self)]:

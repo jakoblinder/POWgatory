@@ -56,7 +56,9 @@ A branch counts as done when its output files exist and are non-empty, not by ex
    read it instead of guessing option names. The usual ones:
    - `powheg_executable`, `powheg_input_template`
    - `job_settings.run_dir` (all outputs go there), `job_settings.container_image`
-     (registry URL, local `.sif`, or `""`)
+     (registry URL, local `.sif`, or `""`). Each Slurm seed runs its own copy of the image in
+     `job_settings.container_job_dir` on the node (default `/tmp/$SLURM_JOB_ID`, made by the MPP
+     cluster's prolog); not on Raven and Viper (`container_job_dir_skip_clusters`).
    - `stages.<stage>.enabled`, `stages.stage1.grid_iterations`
    - `analyses.<name>.enabled` and `.executable` (see Analyses below)
    - `resources`: `batch_system` (`slurm` or `local`), `submission_type` (`array`, `single` or
@@ -73,10 +75,12 @@ A branch counts as done when its output files exist and are non-empty, not by ex
 5. `powgatory -c run.yaml --dry-run` validates the config (executables, partitions from `sinfo`,
    time limits, memory per node) and lists what would run.
 6. `powgatory -c run.yaml` starts the run, from a shell in which `apptainer` is on `PATH` if a
-   `container_image` is set (e.g. after `module load apptainer`): Slurm jobs get this shell's
-   `PATH` (`--export=PATH`). Several configs: `powgatory -c a.yaml b.yaml ...` (hundreds work),
-   each with its own `run_dir` (a shared one is refused); they share the limits below, and the
-   smallest value applies.
+   `container_image` is set (e.g. after `module load apptainer`). Slurm jobs start with only the
+   `SLURM_*` variables (`--export=NIL`, because Slurm 23.11.3 deadlocks when it loads the login
+   environment for many jobs at once); `job_settings.job_env_script` sets up the rest, by default
+   the `PATH`, `HOME` and `USER` of this shell. Several configs: `powgatory -c a.yaml b.yaml ...`
+   (hundreds work), each with its own `run_dir` (a shared one is refused); they share the limits
+   below, and the smallest value applies.
    - `job_settings.workers` (default 250, `--workers N` overrides it): jobs submitted or running
      at the same time; a grouped Slurm submission counts once.
    - `job_settings.local_parallel_tasks` (`auto`: cores free at startup) and
@@ -86,6 +90,10 @@ A branch counts as done when its output files exist and are non-empty, not by ex
      stages can submit (Viper: 1000 array elements; `mpi` on `general` 128 nodes x 128 seeds).
    - `mem` (default 3500) is MB per seed; an `mpi` job requests it times the seeds per node. More
      than the partition's largest node has, or than its `MaxMemPerNode`, is an error.
+   - `job_settings.submit_seconds_per_job` (default 1; here the largest value applies): all
+     POWgatory processes of the user on the login node wait this long per submitted job before
+     the next submission, so at most 60 jobs start per minute; many starts per node within a
+     minute can hang Slurm 23.11.3's slurmd.
 
 ## Grid combination before stage 3
 
@@ -166,9 +174,14 @@ user mentions fullgrid files or grid combination:
 - Changed `powheg_parameters` (or template) have no effect on a stage whose
   `<run_dir>/<stage_code>-powheg.input` already exists: it is written only once. Ask, then delete
   it and `<run_dir>/symlinks_<stage>_grid<N>.done`; complete seeds keep their old results.
-- `No such file or directory: 'apptainer'` in `<run_dir>/logs/<job_code>/stderr`: jobs get the
-  `PATH` of the shell POWgatory was started from (`--export=PATH`). Load apptainer there (e.g.
-  `module load apptainer`) and start POWgatory again.
+- `No such file or directory: 'apptainer'` in `<run_dir>/logs/<job_code>/stderr`: by default
+  jobs get the `PATH` of the shell POWgatory was started from (via `job_env_script`). Load
+  apptainer there (e.g. `module load apptainer`) and start POWgatory again, or load it in a
+  `job_env_script` of your own.
+- Many jobs hang in COMPLETING right after many started at once, and the hung check keeps
+  resubmitting: Slurm 23.11.3's slurmd deadlocks while loading the login environment. POWgatory
+  avoids that (`--export=NIL`, the submit throttle); if it still happens, the cluster's admins
+  have to clean up the nodes.
 - `Another POWgatory is already running in ...`: see Rules.
 
 The full documentation is the README at https://github.com/jakoblinder/POWgatory.

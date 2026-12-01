@@ -17,12 +17,12 @@ Usage:
 import argparse
 import errno
 import fcntl
+import getpass
 import hashlib
 import multiprocessing
 import os
 import shutil
 import sys
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -35,47 +35,42 @@ from b2luigi.batch.processes.slurm import SlurmProcess
 from .config import POWHEGConfig, SLURM_EXPORT, slurm_partitions, stage_configs
 from . import __version__
 
-# This block makes sure that jobs are scheduled with a 2 second wait.
-# It monkey patches the b2luigi SlurmProcess class
-
+# The Slurm submissions of all powgatory processes of a user on this node go out one after the
+# other (b2luigi's SlurmProcess.start_job is patched): at least MIN_SBATCH_INTERVAL seconds apart,
+# since the Slurm controller limits the requests per user, and a submission of n jobs (array
+# elements) makes the next one wait n * submit_seconds_per_job seconds, so that no node gets many
+# job starts within a minute (Slurm 23.11.3's slurmd can hang then). A file in this node's /tmp
+# holds the time the next submission may go out; its flock lets one submission through at a time,
+# also across processes and threads.
+MIN_SBATCH_INTERVAL    = 2.0
+submit_seconds_per_job = 0.0  # job_settings.submit_seconds_per_job, set by run_workflow
 
 _original_start_job = SlurmProcess.start_job
 
+
+def submitted_jobs(task) -> int:
+    """The number of Slurm jobs a submission starts: the seeds of a group (a tuple branch_id), else 1."""
+    branch_id = getattr(task, "branch_id", None)
+    return len(branch_id) if isinstance(branch_id, tuple) else 1
+
+
 def _throttled_start_job(self):
-    _throttled_start_job.__dict__["_submit_lock"]      = _throttled_start_job.__dict__.get("_submit_lock", threading.Lock())
-    _throttled_start_job.__dict__["_last_submit_time"] = _throttled_start_job.__dict__.get("_last_submit_time", 0.0)
-    _throttled_start_job.__dict__["_submit_count"]     = _throttled_start_job.__dict__.get("_submit_count", 0)
-    _throttled_start_job.__dict__["_start_time"]       = _throttled_start_job.__dict__.get("_start_time", time.time())
-
-    MIN_SBATCH_INTERVAL = 2.0  # May be increased/decreased in the future. 2s is probably too conservative
-    with _throttled_start_job._submit_lock:
-        now  = time.time()
-        wait = MIN_SBATCH_INTERVAL - (now - _throttled_start_job._last_submit_time)
-
-        if wait > 0:
-            print(
-                f"[submit throttle] Waiting {wait:.2f}s "
-                f"(submission #{_throttled_start_job._submit_count + 1}, "
-                f"{_throttled_start_job._submit_count / max(now - _throttled_start_job._start_time, 1e-6):.2f} jobs/s so far)"
-            )
-            time.sleep(wait)
-        else:
-            print(
-                f"[submit throttle] wait < 0.00s "
-                f"(submission #{_throttled_start_job._submit_count + 1}, "
-                f"{_throttled_start_job._submit_count / max(now - _throttled_start_job._start_time, 1e-6):.2f} jobs/s so far)"
-            )
-
+    """SlurmProcess.start_job, once the time the previous submission set has passed."""
+    with open(f"/tmp/powgatory-submit-{getpass.getuser()}", "a+") as next_submit_file:
+        fcntl.flock(next_submit_file, fcntl.LOCK_EX)
+        next_submit_file.seek(0)
+        wait = max(0.0, float(next_submit_file.read().strip() or 0) - time.time())
+        jobs = submitted_jobs(self.task)
+        time.sleep(wait)
+        print(f"[submit throttle] waited {wait:.0f} s, submitting {jobs} jobs")
         result = _original_start_job(self)
-
-        _throttled_start_job._submit_count += 1
-        _throttled_start_job._last_submit_time = time.time()
-
+        next_submit_file.seek(0)
+        next_submit_file.truncate()
+        next_submit_file.write(f"{time.time() + max(MIN_SBATCH_INTERVAL, jobs * submit_seconds_per_job)}\n")
     return result
 
 
 SlurmProcess.start_job = _throttled_start_job
-# End of patch!
 
 
 def refuse_shared_run_directories(configs):
@@ -433,6 +428,10 @@ def run_workflow():
     else:
         workers = min(config["job_settings"]["workers"] for config in configs)
 
+    # The throttle is shared by the configs as well; the most cautious value applies.
+    global submit_seconds_per_job
+    submit_seconds_per_job = max(float(config["job_settings"]["submit_seconds_per_job"]) for config in configs)
+
     # Each local branch takes one of the local_cores (POWHEGStage.resources); luigi's scheduler
     # starts a local branch only while one is free. The number is kept out of the config dict,
     # whose hash is part of every task ID, because it differs from node to node.
@@ -457,8 +456,9 @@ def run_workflow():
         workflow = POWHEGWorkflow(version=program_version, config=config_dict)
 
     # sbatch prefers SBATCH_EXPORT over the --export in the submit file (POWHEGStage.slurm_settings),
-    # and MPCDF sets SBATCH_EXPORT=NONE in every login shell (/mpcdf/modules/etc/startup.sh), so set
-    # it to the same value. Only this process's environment changes, which the sbatch calls inherit.
+    # and MPCDF sets SBATCH_EXPORT=NONE in every login shell on Viper and Raven (which would make
+    # slurmd load the login environment, see SLURM_EXPORT), so set it to the same value. Only this
+    # process's environment changes, which the sbatch calls inherit.
     os.environ["SBATCH_EXPORT"] = SLURM_EXPORT
 
     # luigi hands its local scheduler, with the state of the whole task graph, to every task process.

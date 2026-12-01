@@ -12,6 +12,7 @@ import b2luigi
 import glob
 import os
 import re
+import shlex
 import time
 import subprocess
 from datetime import datetime
@@ -24,8 +25,8 @@ import yaml
 # Import our framework classes
 from .framework import POWHEGBaseTask, POWHEGWrapperTask, get_stage_str, short_repr, stage_code
 from .config import (
-    POWHEGConfig, SLURM_EXPORT, analysis_names, auto_grouping_size, slurm_partitions, slurm_submissions,
-    slurm_tasks_per_node, stage_config,
+    POWHEGConfig, SLURM_EXPORT, analysis_names, auto_grouping_size, container_job_dir, slurm_partitions,
+    slurm_submissions, slurm_tasks_per_node, stage_config,
 )
 from .merge import METHOD_NAMES, merge_histograms
 from .ub_correction import correction_factors
@@ -607,6 +608,29 @@ class POWHEGStage(POWHEGBaseTask):
         batch_job_is_hung, once (0 = never).
         """
         return 60 * int(self.config["job_settings"]["hung_start_minutes"])
+
+    @property
+    def env_script(self) -> str:
+        """
+        b2luigi setting: the script that sets up the environment of this branch's Slurm job,
+        sourced in its executable wrapper (job_settings.job_env_script, or scripts/job_env.sh). The
+        job starts with only the SLURM_* variables (SLURM_EXPORT), so the script gets the PATH,
+        HOME and USER of the shell powgatory runs in as arguments. Read where the wrapper is
+        written, i.e. in the process that submits the job.
+        """
+        script = self.config["job_settings"]["job_env_script"] or Path(self.config["script_dir"]) / "job_env.sh"
+        return shlex.join([str(Path(self.config["cwd"]) / script), *(os.environ.get(name, "") for name in ("PATH", "HOME", "USER"))])
+
+    @property
+    def env(self) -> Dict[str, str]:
+        """
+        b2luigi setting: variables exported in this branch's executable wrapper.
+        POWGATORY_CONTAINER_JOB_DIR is the directory for the job's own copy of the container image
+        (job_local_container), "" on a cluster in container_job_dir_skip_clusters. It is decided
+        here, in the process that submits the job, since it needs the cluster's name from Slurm,
+        and the jobs must not ask Slurm and must not get it via the config (part of the task IDs).
+        """
+        return {"POWGATORY_CONTAINER_JOB_DIR": container_job_dir(self.config)}
 
     def batch_job_is_hung(self) -> bool:
         """

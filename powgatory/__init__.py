@@ -15,5 +15,5 @@ Usage:
 See README.md for detailed documentation.
 """
 
-__version__ = "2.7.0"
+__version__ = "2.8.0"
 
