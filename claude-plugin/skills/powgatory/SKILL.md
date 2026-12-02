@@ -83,9 +83,10 @@ A branch counts as done when its output files exist and are non-empty, not by ex
    below, and the smallest value applies.
    - `job_settings.workers` (default 250, `--workers N` overrides it): jobs submitted or running
      at the same time; a grouped Slurm submission counts once.
-   - `job_settings.local_parallel_tasks` (`auto`: cores free at startup) and
-     `job_settings.local_niceness` (0-19): local branches running at the same time, and their
-     niceness.
+   - `job_settings.local_parallel_tasks` (`auto`: cores free at startup, within a cgroup CPU
+     quota such as 4 per user on the MPP login nodes) and `job_settings.local_niceness` (0-19):
+     local branches and presubmit scripts running at the same time, and their niceness. Each
+     POWgatory process counts for itself, so with several side by side give a smaller number.
    - `resources.max_grouping_size: auto` (default): the largest job array or MPI job all Slurm
      stages can submit (Viper: 1000 array elements; `mpi` on `general` 128 nodes x 128 seeds).
    - `mem` (default 3500) is MB per seed; an `mpi` job requests it times the seeds per node. More

@@ -75,9 +75,12 @@ job_settings:
   # Slurm submission (one per group of up to max_grouping_size seeds) takes one, pending or running.
   # The command-line option --workers overrides it.
   workers: 250
-  # How many POWHEG runs (branches) of stages with batch_system local run at the same time on the
-  # node powgatory runs on. auto: the cores free when powgatory starts, i.e. the cores this process
-  # may use, but at most the node's cores minus its 5-minute load average. workers still caps all jobs.
+  # How many POWHEG runs (branches) of stages with batch_system local, and presubmit scripts, run at
+  # the same time on the node powgatory runs on. auto: the cores free when powgatory starts, i.e.
+  # the cores this process may use (also limited by a cgroup CPU quota, e.g. 4 per user on the MPP
+  # login nodes), but at most the node's cores minus its 5-minute load average. Each powgatory
+  # process counts for itself: with several started side by side, give a smaller number. workers
+  # still caps all jobs.
   local_parallel_tasks: auto
   # Niceness (0-19, as for nice -n) of the POWHEG and analysis programs of stages with
   # batch_system local. A higher value lets other processes on the node go first when it is busy.

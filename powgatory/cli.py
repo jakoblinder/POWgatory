@@ -131,21 +131,43 @@ def open_lock_file(lock_path):
         return None
 
 
+def cgroup_cpu_quota() -> int | None:
+    """
+    The cores the CPU quota of this process's cgroup allows (cgroup v2 cpu.max), rounded down and
+    at least 1, or None without a quota. The quota may be set on an ancestor: on the MPP login
+    nodes it is on the user's slice (CPUQuota=400%), above the session the process runs in.
+    """
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text().partition("::")[2].strip()
+    except OSError:
+        return None
+    directory = Path("/sys/fs/cgroup") / cgroup.lstrip("/")
+    quotas = []
+    for path in (directory, *directory.parents):
+        cpu_max = path / "cpu.max"
+        if path.is_relative_to("/sys/fs/cgroup") and cpu_max.is_file():
+            quotas.append(cpu_max.read_text().split())
+    cores = [int(quota) // int(period) for quota, period in quotas if quota != "max"]
+    return max(1, min(cores)) if cores else None
+
+
 def free_cores() -> int:
     """
     The cores of this node that are free now and that this process may use, at least 1.
 
-    The cores this process may use (a Slurm allocation, taskset, a cpuset) are capped by the node's
-    cores minus its load, since other users' processes on a shared node don't show in the former.
-    The 5-minute load average is used because the result is fixed for the whole run: a short spike
-    at startup (a compile, a script) hardly shows in it, while load that has lasted a few minutes does.
+    The cores this process may use (a Slurm allocation, taskset, a cpuset, a cgroup CPU quota) are
+    capped by the node's cores minus its load, since other users' processes on a shared node don't
+    show in the former. The 5-minute load average is used because the result is fixed for the whole
+    run: a short spike at startup (a compile, a script) hardly shows in it, while load that has
+    lasted a few minutes does.
     """
     if hasattr(os, "sched_getaffinity"):
         usable_cores = len(os.sched_getaffinity(0))
     else:
         usable_cores = os.cpu_count()  # macOS
-    idle_cores = os.cpu_count() - round(os.getloadavg()[1])
-    return max(1, min(usable_cores, idle_cores))
+    quota_cores = cgroup_cpu_quota() or usable_cores
+    idle_cores  = os.cpu_count() - round(os.getloadavg()[1])
+    return max(1, min(usable_cores, quota_cores, idle_cores))
 
 
 def local_parallel_tasks(configs) -> int:

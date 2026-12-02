@@ -50,6 +50,12 @@ class POWHEGPresubmit(POWHEGBaseTask):
 
     batch_system = "local"
 
+    # The presubmit script runs on the node powgatory runs on and can be as heavy as a program
+    # (e.g. a container and a Python script), so it takes one of the local_cores like a local branch.
+    # Without it, only workers limited it: 60 presubmits per powgatory at once filled the 30 GB a
+    # user may use on the MPP login node (2 Dec 2026).
+    resources = {"local_cores": 1}
+
     # Inherited from POWHEGBaseTask, but unused: the task runs once per run, before every stage.
     stage          = b2luigi.Parameter(default="stage1", significant=False)
     grid_iteration = b2luigi.IntParameter(default=-1, significant=False)
